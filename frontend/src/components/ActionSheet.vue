@@ -29,6 +29,11 @@
                     <span v-if="opt.sub" class="block text-[13px] text-text-secondary mt-0.5">{{ opt.sub }}</span>
                   </span>
                   <ActivityIndicator v-if="loading === opt.value" :size="18" class="text-text-secondary" />
+                  <!-- 单选语义（如「外观」四档）：当前值打勾，与 iOS 操作表一致 -->
+                  <svg v-else-if="selected === opt.value" class="w-5 h-5 shrink-0 text-primary-deep" fill="none"
+                    stroke="currentColor" viewBox="0 0 24 24" aria-label="已选中">
+                    <path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M5 13l4 4L19 7" />
+                  </svg>
                 </button>
               </div>
             </div>
@@ -63,11 +68,14 @@ const props = withDefaults(defineProps<{
   cancelText?: string
   /** 正在处理中的选项 value（非空时禁用全部选项并在此行显示 spinner） */
   loading?: string
+  /** 当前值 value：命中项右侧打勾（单选列表用；不传则纯动作表） */
+  selected?: string
 }>(), {
   title: '',
   description: '',
   cancelText: '取消',
   loading: '',
+  selected: '',
 })
 
 const emit = defineEmits<{

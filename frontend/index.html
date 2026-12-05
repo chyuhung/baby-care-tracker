@@ -3,9 +3,37 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
-    <meta name="theme-color" content="#FFFFFF" media="(prefers-color-scheme: light)" />
-    <meta name="theme-color" content="#1C1C1E" media="(prefers-color-scheme: dark)" />
+    <!-- 状态栏/chrome 色：单一 meta，由内联脚本与 stores/appearance.ts 同步写入（= --surface）。
+         不能再用 media-scoped 两条：手选外观与「跟随日出日落」都会与系统偏好相反。 -->
+    <meta name="theme-color" id="theme-color-meta" content="#FFFFFF" />
     <meta name="color-scheme" content="light dark" />
+    <script>
+      /* 预绘制上色：在首帧之前定好 <html data-scheme>，否则深色下会白闪一帧。
+         唯一真相在 src/stores/appearance.ts（含日出日落算法），这里只读它的两个落盘键：
+         appearanceMode = system | auto | light | dark
+         appearanceSnap = { scheme, until } —— auto 模式下「当前色 + 有效期(ms)」快照 */
+      (function () {
+        try {
+          var root = document.documentElement
+          var mode = localStorage.getItem('appearanceMode') || 'system'
+          var dark
+          if (mode === 'light' || mode === 'dark') {
+            dark = mode === 'dark'
+          } else if (mode === 'auto') {
+            var snap = null
+            try { snap = JSON.parse(localStorage.getItem('appearanceSnap') || 'null') } catch (e) {}
+            // 快照过期（跨了日出/日落，或换了时区）就退回系统偏好，Vue 起来后立刻纠正
+            dark = snap && snap.until > Date.now()
+              ? snap.scheme === 'dark'
+              : matchMedia('(prefers-color-scheme: dark)').matches
+          } else {
+            dark = matchMedia('(prefers-color-scheme: dark)').matches
+          }
+          root.setAttribute('data-scheme', dark ? 'dark' : 'light')
+          document.getElementById('theme-color-meta').setAttribute('content', dark ? '#1C1C1E' : '#FFFFFF')
+        } catch (e) {}
+      })()
+    </script>
     <meta name="mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-capable" content="yes" />
     <meta name="apple-mobile-web-app-status-bar-style" content="default" />

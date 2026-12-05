@@ -172,6 +172,27 @@
         </div>
       </div>
 
+      <!-- 外观（暗夜模式来源：系统 / 日出日落 / 手动） -->
+      <div>
+        <h2 class="pb-1.5 text-[13px] text-text-secondary">外观</h2>
+        <div class="bg-surface rounded-2xl shadow-card overflow-hidden">
+          <button type="button" @click="appearanceOpen = true"
+            class="w-full px-4 py-3.5 flex items-center gap-3 min-h-[44px] text-left press-card">
+            <span class="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5 text-primary-deep" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+                  d="M20.5 14.5A8.5 8.5 0 019.5 3.5a8.5 8.5 0 1011 11z" />
+              </svg>
+            </span>
+            <span class="flex-1 min-w-0">
+              <span class="block font-medium text-text-primary">暗夜模式</span>
+              <span class="block text-xs text-text-secondary mt-0.5 truncate">{{ appearanceSummary }}</span>
+            </span>
+            <svg class="w-5 h-5 text-text-secondary/50 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5l7 7-7 7"/></svg>
+          </button>
+        </div>
+      </div>
+
       <!-- 退出登录（页底唯一危险操作，微信「我」页式全宽居中红字） -->
       <button type="button" @click="logout"
         class="w-full py-3.5 text-sm font-medium text-danger text-center min-h-[44px] bg-surface rounded-2xl shadow-card mt-2 btn-press">
@@ -186,6 +207,10 @@
     <!-- 导出类型选择（iOS 底部操作表） -->
     <ActionSheet :open="exportOpen" title="导出数据" description="选择导出格式，下载到本机"
       :options="exportOptions" :loading="exportBusy" @select="exportData" @cancel="exportOpen = false" />
+
+    <!-- 外观选择（iOS 底部操作表，当前档打勾） -->
+    <ActionSheet :open="appearanceOpen" title="暗夜模式" description="「跟随日出日落」会读取一次定位来算当地日出/日落时刻；拒绝定位则按时区估算"
+      :options="appearanceOptions" :selected="appearance.mode" @select="pickAppearance" @cancel="appearanceOpen = false" />
   </div>
 </template>
 
@@ -194,6 +219,7 @@ import { ref, computed, onMounted } from 'vue'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
 import { useAppStore } from '@/stores/app'
+import { useAppearanceStore, type AppearanceMode } from '@/stores/appearance'
 
 // 显式命名：MainLayout 内层 <keep-alive include="ProfilePage,..."> 命中缓存
 defineOptions({ name: 'ProfilePage' })
@@ -237,6 +263,50 @@ const exportOptions: ActionSheetOption[] = [
     icon: 'M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8zM14 2v6h6M9 13h6M9 17h6',
   },
 ]
+
+const appearance = useAppearanceStore()
+const appearanceOpen = ref(false)
+
+const MODE_LABEL: Record<AppearanceMode, string> = {
+  system: '跟随系统',
+  auto: '跟随日出日落',
+  light: '始终浅色',
+  dark: '始终深色',
+}
+
+const appearanceOptions: ActionSheetOption[] = [
+  { value: 'system', label: '跟随系统', sub: '随 iPhone 外观设置切换', icon: 'M7 2h10a2 2 0 012 2v16a2 2 0 01-2 2H7a2 2 0 01-2-2V4a2 2 0 012-2zM11 19h2' },
+  { value: 'auto', label: '跟随日出日落', sub: '日落后转深色，日出后转浅色', icon: 'M12 3v2M12 19v2M3 12h2M19 12h2M5.6 5.6l1.4 1.4M17 17l1.4 1.4M18.4 5.6L17 7M7 17l-1.4 1.4M12 8a4 4 0 100 8 4 4 0 000-8z' },
+  { value: 'light', label: '浅色', sub: '不随系统与昼夜变化', icon: 'M12 7a5 5 0 100 10 5 5 0 000-10zM12 2v2M12 20v2M2 12h2M20 12h2' },
+  { value: 'dark', label: '深色', sub: '不随系统与昼夜变化', icon: 'M20.5 14.5A8.5 8.5 0 019.5 3.5a8.5 8.5 0 1011 11z' },
+]
+
+const pad2 = (n: number) => String(n).padStart(2, '0')
+const hhmm = (d: Date) => `${pad2(d.getHours())}:${pad2(d.getMinutes())}`
+
+// 一行摘要：当前生效来源 + （auto 时）当地日出/日落时刻，让用户不用点进去就知道几时会变
+const appearanceSummary = computed(() => {
+  if (appearance.mode !== 'auto') {
+    return appearance.mode === 'system'
+      ? `跟随系统 · 当前${appearance.scheme === 'dark' ? '深色' : '浅色'}`
+      : MODE_LABEL[appearance.mode]
+  }
+  const w = appearance.sun
+  if (!w?.sunrise || !w?.sunset) return '当地无日出日落，暂按系统外观'
+  const estimate = appearance.coords?.src === 'tz' ? '（按时区估算）' : ''
+  return `日出 ${hhmm(w.sunrise)} · 日落 ${hhmm(w.sunset)}${estimate}`
+})
+
+async function pickAppearance(value: string) {
+  appearanceOpen.value = false
+  const mode = value as AppearanceMode
+  await appearance.setMode(mode)
+  if (mode !== 'auto') return
+  app.showToast(
+    appearance.coords?.src === 'geo' ? '已按当地日出日落切换' : '未获定位，已按时区估算日出日落',
+    appearance.coords?.src === 'geo' ? 'success' : 'info',
+  )
+}
 
 async function exportData(format: string) {
   const baby = app.currentBaby

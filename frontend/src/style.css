@@ -84,53 +84,55 @@
 }
 
 /* ============================================================
-   暗色模式（跟随系统）：仅覆盖中性面/文字/图表线与彩字深度。
+   暗色模式：仅覆盖中性面/文字/图表线与彩字深度。
    主操作钮为 tinted（粉/蓝 /10 浅底 + 彩字），深底上随 --primary/--primary-deep 自动提亮。
+
+   **由 <html data-scheme='dark'> 驱动，不是 prefers-color-scheme** ——
+   外观支持「手选浅/深」与「跟随日出日落」，两者都会与系统偏好相反，媒体查询做不到。
+   data-scheme 由 stores/appearance.ts 唯一写入；index.html 有预绘制内联脚本防白闪。
+   选择器刻意写 :root[...]（0,2,0）而非裸 [data-scheme]（0,1,0）：这样无论上方
+   男女主题块声明顺序如何，深色 token 都稳压浅色一档；男宝深色再高到 0,3,0。
    ============================================================ */
-@media (prefers-color-scheme: dark) {
-  :root,
-  [data-theme='neutral'],
-  [data-theme='female'] {
-    --bg-main: 0 0 0;             /* #000000 深色页面底（iOS 深色基准） */
-    --surface: 28 28 30;          /* #1C1C1E 卡片/输入框/弹层（抬升面） */
-    --muted: 44 44 46;            /* #2C2C2E 灰 chip / 分段底 */
-    --text-primary: 242 242 247;  /* #F2F2F7 主文字 */
-    --text-secondary: 160 166 176;/* #A0A6B0 次要文字 */
-    --border-color: 56 56 60;     /* #38383C 边框 */
-    --segment: 72 72 74;          /* #48484A 分段选中段（systemGray3，明显浮起，对比 track ≈1.53） */
-    --hairline: 84 84 88;         /* 深色发丝线 */
+:root[data-scheme='dark'] {
+  --bg-main: 0 0 0;             /* #000000 深色页面底（iOS 深色基准） */
+  --surface: 28 28 30;          /* #1C1C1E 卡片/输入框/弹层（抬升面） */
+  --muted: 44 44 46;            /* #2C2C2E 灰 chip / 分段底 */
+  --text-primary: 242 242 247;  /* #F2F2F7 主文字 */
+  --text-secondary: 160 166 176;/* #A0A6B0 次要文字 */
+  --border-color: 56 56 60;     /* #38383C 边框 */
+  --segment: 72 72 74;          /* #48484A 分段选中段（systemGray3，明显浮起，对比 track ≈1.53） */
+  --hairline: 84 84 88;         /* 深色发丝线 */
 
-    /* 彩字在深底上提亮（保对比度） */
-    --primary: 244 114 152;       /* #F47298 */
-    --primary-deep: 246 140 172;  /* #F68CAC */
-    --diaper-deep: 245 158 66;    /* #F59E42 */
-    --temperature-deep: 74 196 116; /* #4AC474 */
-    --sleep-deep: 88 196 214;     /* #58C4D6 */
-    --outdoor-deep: 130 200 90;   /* #82C85A */
-    --supplement-deep: 178 150 250; /* #B296FA */
-    --danger-deep: 255 105 97;    /* #FF6961 */
-    --warning-deep: 245 158 66;   /* #F59E42 */
-    --success-deep: 48 209 88;    /* #30D158 */
-    --danger-light: 58 26 26;     /* 危险提示深红底 */
+  /* 彩字在深底上提亮（保对比度） */
+  --primary: 244 114 152;       /* #F47298 */
+  --primary-deep: 246 140 172;  /* #F68CAC */
+  --diaper-deep: 245 158 66;    /* #F59E42 */
+  --temperature-deep: 74 196 116; /* #4AC474 */
+  --sleep-deep: 88 196 214;     /* #58C4D6 */
+  --outdoor-deep: 130 200 90;   /* #82C85A */
+  --supplement-deep: 178 150 250; /* #B296FA */
+  --danger-deep: 255 105 97;    /* #FF6961 */
+  --warning-deep: 245 158 66;   /* #F59E42 */
+  --success-deep: 48 209 88;    /* #30D158 */
+  --danger-light: 58 26 26;     /* 危险提示深红底 */
 
-    /* 图表色：统一引用关键词 token，随主题自动一致。
-       次数第二色在深底上需提高 alpha —— 低 alpha 叠近黑会糊成暗红泥而不是淡粉。 */
-    --chart-primary-count: rgb(var(--primary) / 0.72);
-    --chart-line: #38383C;
+  /* 图表色：统一引用关键词 token，随主题自动一致。
+     次数第二色在深底上需提高 alpha —— 低 alpha 叠近黑会糊成暗红泥而不是淡粉。 */
+  --chart-primary-count: rgb(var(--primary) / 0.72);
+  --chart-line: #38383C;
 
-    /* 暗色阴影：内容卡归零 —— 页面底为纯黑，阴影是减光操作，落在 #000 上
-       与 alpha 无关地不可见；分层改由 --surface(#1C1C1E) 对 #000000 的明度差承担
-       （对比 ≈1.23，iOS 深色抬升面基准）。
-       弹层则必须保留：面板与下方卡片同为 #1C1C1E（对比 1.00），仅靠黑基阴影脱离。 */
-    --shadow-card: none;
-    --shadow-sheet: 0 8px 24px rgba(0, 0, 0, 0.6);
-  }
+  /* 暗色阴影：内容卡归零 —— 页面底为纯黑，阴影是减光操作，落在 #000 上
+     与 alpha 无关地不可见；分层改由 --surface(#1C1C1E) 对 #000000 的明度差承担
+     （对比 ≈1.23，iOS 深色抬升面基准）。
+     弹层则必须保留：面板与下方卡片同为 #1C1C1E（对比 1.00），仅靠黑基阴影脱离。 */
+  --shadow-card: none;
+  --shadow-sheet: 0 8px 24px rgba(0, 0, 0, 0.6);
+}
 
-  [data-theme='male'] {
-    --bg-main: 0 0 0;             /* #000000 纯黑（对齐 HIG 深色基准） */
-    --primary: 90 162 245;        /* #5AA2F5 */
-    --primary-deep: 130 186 250;  /* #82BAFA */
-  }
+:root[data-scheme='dark'][data-theme='male'] {
+  --bg-main: 0 0 0;             /* #000000 纯黑（对齐 HIG 深色基准） */
+  --primary: 90 162 245;        /* #5AA2F5 */
+  --primary-deep: 130 186 250;  /* #82BAFA */
 }
 
 * {
@@ -142,6 +144,12 @@ html {
   /* 画布色 = --surface（= theme-color = NavBar）：浏览器下拉橡皮筋/加载 flash 露出的区域与顶栏一体，
      不露 --bg-main 灰底；页面本体灰色由 body 提供 */
   background-color: rgb(var(--surface));
+  /* 原生部件（滚动条/表单控件/日期选择器）跟随外观选择，而不是 system 偏好：
+     手选深色时系统仍是浅色，缺这条会冒出白底原生控件 */
+  color-scheme: light;
+}
+:root[data-scheme='dark'] {
+  color-scheme: dark;
 }
 
 body {
