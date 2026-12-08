@@ -3,8 +3,12 @@
     <transition name="sheet-mask">
       <div v-if="open" class="fixed inset-0 z-[80] flex items-end justify-center bg-black/35" @click.self="cancel">
         <transition name="sheet-panel" appear>
-          <div v-if="open" ref="panelRef" class="w-full max-w-[480px] px-3 pb-safe space-y-2" role="menu" aria-modal="true"
-            :aria-label="title">
+          <!-- tabindex="-1"：打开时把焦点放在面板容器而非按钮上。放在「取消」上会让 WebKit 把这次
+               脚本聚焦判成键盘意图而画出 :focus-visible 环（暗色下 --primary 粉红，看起来像红框），
+               且只在页面本会话尚无指针交互时出现 —— 即「首次打开有、点过一次后不再有」。
+               容器不在 Tab 序列里，键盘用户按一次 Tab 才进入选项，那时是真实键盘操作，环正常显示。 -->
+          <div v-if="open" ref="panelRef" tabindex="-1" class="w-full max-w-[480px] px-3 pb-safe space-y-2"
+            role="menu" aria-modal="true" :aria-label="title">
             <!-- 上组：选项列表 -->
             <div class="bg-surface rounded-2xl overflow-hidden shadow-sheet">
               <div class="pt-2.5 flex justify-center">
@@ -38,7 +42,7 @@
               </div>
             </div>
             <!-- 取消（独立成组） -->
-            <button ref="cancelRef" type="button" role="menuitem" @click="cancel"
+            <button type="button" role="menuitem" @click="cancel"
               class="w-full py-4 bg-surface rounded-2xl text-[17px] font-semibold text-text-primary shadow-sheet btn-press">
               {{ cancelText }}
             </button>
@@ -85,7 +89,6 @@ const emit = defineEmits<{
 }>()
 
 const panelRef = ref<HTMLElement | null>(null)
-const cancelRef = ref<HTMLElement | null>(null)
 let prevOverflow = ''
 
 function onKeydown(e: KeyboardEvent) {
@@ -98,7 +101,9 @@ function onKeydown(e: KeyboardEvent) {
   const first = focusables[0]
   const last = focusables[focusables.length - 1]
   const active = document.activeElement as HTMLElement | null
-  if (e.shiftKey && (active === first || !panelRef.value.contains(active))) {
+  // active === panelRef：刚打开时焦点在容器上（见 watch），shift+Tab 要回到最后一个按钮，
+  // 否则默认行为会把焦点移出弹层
+  if (e.shiftKey && (active === first || active === panelRef.value || !panelRef.value.contains(active))) {
     e.preventDefault(); last.focus()
   } else if (!e.shiftKey && active === last) {
     e.preventDefault(); first.focus()
@@ -111,7 +116,8 @@ watch(() => props.open, async (v) => {
     document.body.style.overflow = 'hidden'
     window.addEventListener('keydown', onKeydown)
     await nextTick()
-    ;(cancelRef.value || panelRef.value)?.focus()
+    // preventScroll：iOS 上聚焦可能把页面滚动到元素位置，弹层贴底时会顶动视口
+    panelRef.value?.focus({ preventScroll: true })
   } else {
     document.body.style.overflow = prevOverflow
     window.removeEventListener('keydown', onKeydown)

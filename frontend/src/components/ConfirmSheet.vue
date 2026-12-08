@@ -3,8 +3,11 @@
     <transition name="sheet-mask">
       <div v-if="open" class="fixed inset-0 z-[80] flex items-end justify-center bg-black/35" @click.self="cancel">
         <transition name="sheet-panel" appear>
-          <div v-if="open" ref="panelRef" class="w-full max-w-[480px] px-3 pb-safe space-y-2" role="alertdialog" aria-modal="true"
-            :aria-label="title || confirmText">
+          <!-- tabindex="-1"：初始焦点落在面板容器，不落在「取消」或「确认」按钮上 ——
+               脚本聚焦按钮会被 WebKit 判成键盘意图而画出 :focus-visible 环（暗色下呈红框），
+               且只在本会话尚无指针交互时发生。落在确认按钮上更糟：回车可能误触危险操作。 -->
+          <div v-if="open" ref="panelRef" tabindex="-1" class="w-full max-w-[480px] px-3 pb-safe space-y-2"
+            role="alertdialog" aria-modal="true" :aria-label="title || confirmText">
             <!-- 上组：说明 + 确认按钮 -->
             <div class="bg-surface rounded-2xl overflow-hidden text-center shadow-sheet">
               <div class="pt-2.5 flex justify-center">
@@ -14,7 +17,7 @@
                 <p v-if="title" class="text-[15px] font-semibold text-text-primary">{{ title }}</p>
                 <p v-if="message" class="text-[13px] text-text-secondary mt-1 leading-relaxed whitespace-pre-line">{{ message }}</p>
               </div>
-              <button ref="confirmRef" type="button" @click="onConfirm" :disabled="loading"
+              <button type="button" @click="onConfirm" :disabled="loading"
                 class="w-full py-4 px-4 text-[17px] font-medium border-t border-border-color/60 btn-press disabled:opacity-60 flex items-center justify-center gap-2"
                 :class="danger ? 'text-danger' : 'text-primary-deep'">
                 <ActivityIndicator v-if="loading" :size="18" />
@@ -22,7 +25,7 @@
               </button>
             </div>
             <!-- 取消（独立成组） -->
-            <button ref="cancelRef" type="button" @click="cancel"
+            <button type="button" @click="cancel"
               class="w-full py-4 bg-surface rounded-2xl text-[17px] font-semibold text-text-primary shadow-sheet btn-press">
               {{ cancelText }}
             </button>
@@ -61,8 +64,6 @@ const emit = defineEmits<{
 }>()
 
 const panelRef = ref<HTMLElement | null>(null)
-const confirmRef = ref<HTMLElement | null>(null)
-const cancelRef = ref<HTMLElement | null>(null)
 let prevOverflow = ''
 
 /* 焦点陷阱（a11y）：弹层打开时把焦点锁在面板内，Esc 关闭 */
@@ -76,7 +77,8 @@ function onKeydown(e: KeyboardEvent) {
   const first = focusables[0]
   const last = focusables[focusables.length - 1]
   const active = document.activeElement as HTMLElement | null
-  if (e.shiftKey && (active === first || !panelRef.value.contains(active))) {
+  // active === panelRef：刚打开时焦点在容器上（见 watch），shift+Tab 要回到最后一个按钮
+  if (e.shiftKey && (active === first || active === panelRef.value || !panelRef.value.contains(active))) {
     e.preventDefault(); last.focus()
   } else if (!e.shiftKey && active === last) {
     e.preventDefault(); first.focus()
@@ -89,7 +91,7 @@ watch(() => props.open, async (v) => {
     document.body.style.overflow = 'hidden'
     window.addEventListener('keydown', onKeydown)
     await nextTick()
-    ;(cancelRef.value || confirmRef.value || panelRef.value)?.focus()
+    panelRef.value?.focus({ preventScroll: true })
   } else {
     document.body.style.overflow = prevOverflow
     window.removeEventListener('keydown', onKeydown)
