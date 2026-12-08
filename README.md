@@ -120,12 +120,24 @@ baby-care-tracker/
 
 ## 📦 备份与迁移
 
-```bash
-# 备份数据文件
-cp data/app.db data/app.db.backup-$(date +%Y%m%d)
+**自动备份**：服务每天生成一份库快照到 `data/backups/app-YYYYMMDD.db`，保留最近 7 份（启动时补一次，之后每小时检查当天有没有）。
 
-# 迁移：将 app.db 文件复制到新服务器的 data 目录即可
+```bash
+ls -lh data/backups            # 宿主机直接可见，拷走即可
 ```
+
+**手动下载**：App 内「我的 → 数据 → 备份数据库」，得到当天那份 `app-YYYYMMDD.db`。
+
+**迁移 / 恢复**：
+
+```bash
+docker compose down                                  # 先停服务
+cp data/backups/app-20261208.db data/app.db          # 用快照替换
+rm -f data/app.db-wal data/app.db-shm                 # 旧 WAL 必须一起清掉
+docker compose up -d
+```
+
+> ⚠️ **不要 `cp data/app.db` 当备份**。WAL 模式下最近的写入还在 `app.db-wal` 里，只拷主文件会丢掉这一段（甚至拷到写了一半的页），而文件看起来「有内容」，坏了也看不出来。用上面的快照，或停机后再拷。
 
 ## 🛠️ 技术栈
 

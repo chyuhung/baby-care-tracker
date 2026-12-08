@@ -3,6 +3,7 @@ package database
 import (
 	"database/sql"
 	"log"
+	"strings"
 
 	_ "modernc.org/sqlite"
 )
@@ -11,7 +12,11 @@ var DB *sql.DB
 
 func InitDB(dbPath string) error {
 	var err error
-	DB, err = sql.Open("sqlite", dbPath+"?_foreign_keys=on&_journal_mode=WAL")
+	// modernc.org/sqlite 只认 `_pragma=name(value)`，mattn/go-sqlite3 的
+	// `_foreign_keys=on&_journal_mode=WAL` 会被**静默忽略**（实测：foreign_keys=0、
+	// journal_mode=delete，即外键级联与 WAL 一直没生效）。改回 mattn 风格前先读驱动文档。
+	dsn := dbPath + "?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=busy_timeout(5000)"
+	DB, err = sql.Open("sqlite", dsn)
 	if err != nil {
 		return err
 	}
@@ -22,12 +27,49 @@ func InitDB(dbPath string) error {
 		return err
 	}
 
+	// 断言：pragma 静默失效是排查成本最高的一类问题（外键关掉后孤儿行会悄悄积累），
+	// 启动时直接把实际值打出来，异常即告警而不是等数据坏了才发现。
+	verifyPragmas()
+
 	if err = createTables(); err != nil {
 		return err
 	}
 
 	log.Printf("✅ SQLite 数据库已初始化: %s", dbPath)
 	return nil
+}
+
+// Close 在进程退出前收尾：先 checkpoint 把 -wal 合并回主库再关闭。
+//
+// 不做这一步也能靠下次启动的自动恢复继续跑，但 -wal 会一直堆着上次的残留；
+// 容器被 `docker compose down` 之后，用户可能直接拿走 app.db 做备份 ——
+// 没 checkpoint 的 app.db 会缺最后一段写入。
+func Close() {
+	if DB == nil {
+		return
+	}
+	var busy, logFrames, checkpointed int
+	if err := DB.QueryRow("PRAGMA wal_checkpoint(TRUNCATE)").Scan(&busy, &logFrames, &checkpointed); err != nil {
+		log.Printf("⚠️ WAL checkpoint 失败: %v", err)
+	} else if busy != 0 {
+		log.Printf("⚠️ WAL checkpoint 未能完成（有读者占用）: busy=%d", busy)
+	}
+	if err := DB.Close(); err != nil {
+		log.Printf("⚠️ 数据库关闭异常: %v", err)
+		return
+	}
+	log.Println("🔒 数据库已关闭")
+}
+
+func verifyPragmas() {
+	var fk int
+	var jm string
+	if err := DB.QueryRow("PRAGMA foreign_keys").Scan(&fk); err == nil && fk != 1 {
+		log.Printf("⚠️ 外键未启用（foreign_keys=%d）：ON DELETE CASCADE 不会生效", fk)
+	}
+	if err := DB.QueryRow("PRAGMA journal_mode").Scan(&jm); err == nil && !strings.EqualFold(jm, "wal") {
+		log.Printf("⚠️ WAL 未启用（journal_mode=%s）：读写会互相阻塞", jm)
+	}
 }
 
 func createTables() error {

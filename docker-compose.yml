@@ -15,6 +15,16 @@ services:
     environment:
       - PORT=8080
       - DATA_DIR=/app/data
+      # 备份文件名按本地日期切分（app-YYYYMMDD.db）。容器默认 UTC，
+      # 晚上 8 点后（东八区）的写入会落到「昨天」那份里，跨零点还会生成两份。
+      - TZ=Asia/Shanghai
+    # 访问日志默认无限增长，`json-file` 迟早把宿主磁盘写满
+    # （写满后 SQLite 也写不进去，等于服务停摆）。上限 30MB 足够排查。
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     healthcheck:
       test: ["CMD", "wget", "-qO-", "http://localhost:8080/api/health"]
       interval: 30s

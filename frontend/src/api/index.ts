@@ -401,4 +401,9 @@ export const familyAPI = {
   regenerateCode: () => api.post('/family/regenerate-code'),
 }
 
+export const backupAPI = {
+  // 整库 SQLite 快照：可直接替换 app.db 使用，与 CSV/PDF「导出记录」是两回事
+  download: () => api.get('/backup', { responseType: 'blob' }),
+}
+
 export default api

@@ -3,13 +3,18 @@ package main
 import (
 	"baby-care-tracker/database"
 	"baby-care-tracker/handlers"
+	"context"
 	"embed"
+	"errors"
+	"fmt"
 	"io/fs"
 	"log"
 	"net/http"
 	"os"
+	"os/signal"
 	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/gin-gonic/gin"
@@ -62,6 +67,9 @@ func SPAHandler(staticDir string) gin.HandlerFunc {
 		}
 
 		// Serve index.html for SPA
+		// 必须每次协商：index.html 引用带内容 hash 的 assets，缓存住旧的就会指向
+		// 已在新版本里删除的文件（表现为整个 App 白屏，且用户清缓存才能恢复）。
+		c.Header("Cache-Control", "no-cache")
 		if staticDir != "" {
 			http.ServeFile(c.Writer, c.Request, filepath.Join(staticDir, "index.html"))
 		} else {
@@ -89,19 +97,41 @@ func main() {
 		log.Fatal("数据库初始化失败:", err)
 	}
 
+	// 每日快照：SQLite 是单文件放在数据卷里，宿主机磁盘坏 / 误删 / 容器卷清空
+	// 就是孩子全部记录归零。备份失败不影响服务，只是少一份副本，故 fail-soft。
+	if err := database.InitBackups(dbPath); err != nil {
+		log.Printf("⚠️ 备份目录创建失败，自动备份已禁用: %v", err)
+	} else {
+		database.StartDailyBackup()
+	}
+
 	// Start WebSocket Hub
 	go handlers.Hub.Run()
 
 	// Config Gin
 	gin.SetMode(gin.ReleaseMode)
-	r := gin.Default()
+	r := gin.New()
+	// 不用 gin.Default()：其访问日志原样打印 RawQuery，而 WebSocket 用
+	// /ws?token=<JWT>（浏览器 WS 不能带 Authorization 头）连接，7 天有效期的 token
+	// 会被写进 docker logs —— 能看日志的人即可冒充用户。这里保留默认格式但脱敏 token。
+	r.Use(gin.LoggerWithFormatter(logFormatter), gin.Recovery())
+	// 静态资源缓存：assets 文件名带内容 hash，内容一变名字就变，可放心一年 immutable
+	// （否则每次冷启动都要多一轮 304 协商）；sw.js 必须每次校验，否则 Service Worker 更新延迟。
+	r.Use(staticCacheControl)
 	// 单实例直连、无反向代理：不信任任何代理头，c.ClientIP() 只取 RemoteAddr，
 	// 杜绝伪造 X-Forwarded-For 绕过 /auth 与 /family 的每 IP 限流。
 	_ = r.SetTrustedProxies(nil)
 
-	// Health check
+	// Health check：必须真的探一次库。只回 ok 的话，磁盘写满 / 库被锁死 /
+	// 数据卷没挂上（容器内是空目录）时 Docker 仍报 healthy，故障要被用户投诉才发现。
 	r.GET("/api/health", func(c *gin.Context) {
-		c.JSON(200, gin.H{"status": "ok", "app": "Baby Care Tracker"})
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 3*time.Second)
+		defer cancel()
+		if err := database.DB.PingContext(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{"status": "error", "error": "数据库不可用"})
+			return
+		}
+		c.JSON(http.StatusOK, gin.H{"status": "ok", "app": "Baby Care Tracker"})
 	})
 
 	// API routes
@@ -154,6 +184,9 @@ func main() {
 			protected.POST("/family/join", handlers.RateLimit(10, time.Minute), handlers.JoinFamily)
 			protected.POST("/family/leave", handlers.LeaveFamily)
 			protected.POST("/family/regenerate-code", handlers.RateLimit(5, time.Minute), handlers.RegenerateInviteCode)
+
+			// 整库快照下载（含账号与全部记录，与 CSV/PDF 导出是两种东西）
+			protected.GET("/backup", handlers.DownloadBackup)
 		}
 	}
 
@@ -178,10 +211,71 @@ func main() {
 	r.NoRoute(SPAHandler(staticDir))
 
 	port := getEnv("PORT", "8080")
-	log.Printf("🚀 Baby Care Tracker 启动中: http://0.0.0.0:%s", port)
-	if err := r.Run(":" + port); err != nil {
+	srv := &http.Server{Addr: ":" + port, Handler: r}
+
+	// 不用 r.Run()：它没有退出路径。docker stop / compose down 发 SIGTERM 后
+	// 直接 SIGKILL，正在写的记录被截断、WAL 只能靠下次启动回滚恢复。
+	serverErr := make(chan error, 1)
+	go func() {
+		log.Printf("🚀 Baby Care Tracker 启动中: http://0.0.0.0:%s", port)
+		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
+			serverErr <- err
+		}
+	}()
+
+	quit := make(chan os.Signal, 1)
+	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
+	select {
+	case err := <-serverErr:
 		log.Fatal("服务器启动失败:", err)
+	case sig := <-quit:
+		log.Printf("⏹️ 收到 %s，正在优雅关闭…", sig)
 	}
+
+	// 给在途请求 10s 收尾（WebSocket 是 hijacked 连接，Shutdown 不等它，不会卡住）
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	if err := srv.Shutdown(ctx); err != nil {
+		log.Printf("⚠️ 优雅关闭超时，强制退出: %v", err)
+	}
+	database.Close()
+	log.Println("👋 已退出")
+}
+
+// staticCacheControl 给静态资源打缓存头（SPA 的 index.html 由 SPAHandler 单独处理）
+func staticCacheControl(c *gin.Context) {
+	p := c.Request.URL.Path
+	switch {
+	case strings.HasPrefix(p, "/assets/"):
+		c.Header("Cache-Control", "public, max-age=31536000, immutable")
+	case p == "/sw.js":
+		c.Header("Cache-Control", "no-cache")
+	}
+	c.Next()
+}
+
+// logFormatter 复刻 gin 默认访问日志，但对 query 中的令牌脱敏（见 main 里的说明）。
+// 注意用 Request.URL.Path 拼 query，而不是 gin 的 p.Path —— 后者已经带上了 RawQuery，
+// 再拼一次会变成 /ws?token=x?token=*** 这种半脱敏的怪东西。
+func logFormatter(p gin.LogFormatterParams) string {
+	path := p.Request.URL.Path
+	if q := p.Request.URL.RawQuery; q != "" {
+		path += "?" + redactToken(q)
+	}
+	return fmt.Sprintf("[GIN] %s | %3d | %13v | %15s | %-7s %s\n",
+		p.TimeStamp.Format("2006/01/02 - 15:04:05"), p.StatusCode, p.Latency, p.ClientIP, p.Method, path)
+}
+
+// redactToken 把 token=/access_token= 的值替换成 ***，其余参数原样保留
+func redactToken(raw string) string {
+	parts := strings.Split(raw, "&")
+	for i, kv := range parts {
+		k, _, ok := strings.Cut(kv, "=")
+		if ok && (strings.EqualFold(k, "token") || strings.EqualFold(k, "access_token")) {
+			parts[i] = k + "=***"
+		}
+	}
+	return strings.Join(parts, "&")
 }
 
 func getDistDir() string {

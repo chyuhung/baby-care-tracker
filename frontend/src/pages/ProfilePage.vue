@@ -169,6 +169,22 @@
             </span>
             <svg class="w-5 h-5 text-text-secondary/50 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5l7 7-7 7"/></svg>
           </button>
+
+          <!-- 整库备份：与上面的「导出数据」是两件事 —— 那个是给人看的记录，这个是能还原的库 -->
+          <button type="button" @click="downloadBackup" :disabled="backupBusy || app.offline"
+            class="w-full px-4 py-3.5 flex items-center gap-3 min-h-[44px] text-left press-card disabled:opacity-40">
+            <span class="w-9 h-9 rounded-xl bg-primary/10 flex items-center justify-center shrink-0">
+              <svg class="w-5 h-5 text-primary-deep" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                <path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8"
+                  d="M4 6c0-1.66 3.58-3 8-3s8 1.34 8 3-3.58 3-8 3-8-1.34-8-3zM4 6v12c0 1.66 3.58 3 8 3s8-1.34 8-3V6" />
+              </svg>
+            </span>
+            <span class="flex-1 min-w-0">
+              <span class="block font-medium text-text-primary">{{ backupBusy ? '正在打包备份…' : '备份数据库' }}</span>
+              <span class="block text-xs text-text-secondary mt-0.5">整库快照 · 保留最近 7 天，可下载留存</span>
+            </span>
+            <svg class="w-5 h-5 text-text-secondary/50 shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="1.8" d="M9 5l7 7-7 7"/></svg>
+          </button>
         </div>
       </div>
 
@@ -224,7 +240,7 @@ import { useAppearanceStore, type AppearanceMode } from '@/stores/appearance'
 // 显式命名：MainLayout 内层 <keep-alive include="ProfilePage,..."> 命中缓存
 defineOptions({ name: 'ProfilePage' })
 
-import { familyAPI, recordAPI, writeErrorMessage } from '@/api'
+import { familyAPI, recordAPI, backupAPI, writeErrorMessage } from '@/api'
 import PullRefresh from '@/components/PullRefresh.vue'
 import ConfirmSheet from '@/components/ConfirmSheet.vue'
 import ActionSheet, { type ActionSheetOption } from '@/components/ActionSheet.vue'
@@ -248,6 +264,32 @@ const auth = useAuthStore()
 const app = useAppStore()
 const exportOpen = ref(false)
 const exportBusy = ref<'csv' | 'pdf' | ''>('')
+const backupBusy = ref(false)
+
+// 整库备份：后端把最近一份 SQLite 快照整个发过来，换机/迁移时可直接替换 app.db。
+// 与「导出数据」刻意分开 —— 导出是给人看的记录，这份是能回滚的库。
+async function downloadBackup() {
+  if (backupBusy.value) return
+  backupBusy.value = true
+  try {
+    const res = await backupAPI.download()
+    const blob = new Blob([res.data as BlobPart], { type: 'application/x-sqlite3' })
+    const url = URL.createObjectURL(blob)
+    const a = document.createElement('a')
+    const d = new Date()
+    a.href = url
+    a.download = `baby-care-backup-${d.getFullYear()}${pad2(d.getMonth() + 1)}${pad2(d.getDate())}.db`
+    document.body.appendChild(a)
+    a.click()
+    document.body.removeChild(a)
+    setTimeout(() => URL.revokeObjectURL(url), 1000)
+    app.showToast('备份已下载', 'success')
+  } catch {
+    app.showToast('备份下载失败', 'error')
+  } finally {
+    backupBusy.value = false
+  }
+}
 
 const exportOptions: ActionSheetOption[] = [
   {
