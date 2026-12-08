@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
 
 	_ "embed"
@@ -46,14 +47,16 @@ var (
 // writePDF 生成并写出 PDF 报表。
 func writePDF(c *gin.Context, babyID, userID int64, tzOffset, days int) {
 	d := queryReportData(babyID, userID, tzOffset, days)
+	// 文件名先取原始值：buildPDF 内部会就地清洗文本（emoji → ?），但文件名走
+	// RFC 5987 编码，emoji 能正常保留给用户看
+	name := d.BabyName
+	if name == "" {
+		name = "baby"
+	}
 	buf, err := buildPDF(d)
 	if err != nil {
 		c.JSON(http.StatusInternalServerError, gin.H{"error": "生成 PDF 失败"})
 		return
-	}
-	name := d.BabyName
-	if name == "" {
-		name = "baby"
 	}
 	filename := fmt.Sprintf("%s-%s.pdf", name, d.Generated.Format("20060102"))
 	c.Header("Content-Type", "application/pdf")
@@ -61,7 +64,77 @@ func writePDF(c *gin.Context, babyID, userID int64, tzOffset, days int) {
 	c.Writer.Write(buf)
 }
 
+// pdfSafe 替换嵌入字体无法表示的字符，避免 go-pdf/fpdf 的 SplitText 越界 panic。
+//
+// fpdf 的字体宽度表 Cw 固定 65536 项（TrueType cmap 的 BMP 段），而
+// SplitText 直接按 rune 索引且不做长度检查（splittext.go: `l += cw[c]`），
+// 遇到 emoji 这类非 BMP 码点必然 index out of range —— 实测备注含 🍼(U+1F37C)
+// 时崩在 "index out of range [127868] with length 65536"。panic 被 gin.Recovery
+// 兜住后前端只看到「导出失败」，成因埋在日志里。另一条路径 GetStringSymbolWidth
+// 有 len 检查，所以只有「含备注的表格」会崩，CSV 走的是另一套渲染完全不受影响。
+//
+// 处理：非 BMP → '?'（明确提示有字符无法呈现，而不是静默丢字），
+// 控制字符（除 \n \t）丢弃，\n 必须保留 —— SplitText 靠它断行。
+func pdfSafe(s string) string {
+	clean := true
+	for _, r := range s {
+		if r > 0xFFFF || r == 0x7F || (r < 0x20 && r != '\n' && r != '\t') {
+			clean = false
+			break
+		}
+	}
+	if clean {
+		return s
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	for _, r := range s {
+		switch {
+		case r > 0xFFFF:
+			b.WriteByte('?')
+		case r == 0x7F || (r < 0x20 && r != '\n' && r != '\t'):
+			// 丢弃
+		default:
+			b.WriteRune(r)
+		}
+	}
+	return b.String()
+}
+
+// sanitizePDFReport 就地清洗一份报表里的所有用户可控文本。
+// 放在渲染入口而非表格层：任何新增的排版路径都自动带上这层保护。
+func sanitizePDFReport(d *reportData) {
+	d.BabyName = pdfSafe(d.BabyName)
+	d.Owner = pdfSafe(d.Owner)
+	for i := range d.Feeding {
+		d.Feeding[i].Note = pdfSafe(d.Feeding[i].Note)
+		d.Feeding[i].Brand = pdfSafe(d.Feeding[i].Brand)
+	}
+	for i := range d.Diaper {
+		d.Diaper[i].Note = pdfSafe(d.Diaper[i].Note)
+	}
+	for i := range d.Sleep {
+		d.Sleep[i].Note = pdfSafe(d.Sleep[i].Note)
+	}
+	for i := range d.Temp {
+		d.Temp[i].Note = pdfSafe(d.Temp[i].Note)
+		d.Temp[i].Loc = pdfSafe(d.Temp[i].Loc)
+	}
+	for i := range d.Outdoor {
+		d.Outdoor[i].Note = pdfSafe(d.Outdoor[i].Note)
+	}
+	for i := range d.Supplement {
+		d.Supplement[i].Name = pdfSafe(d.Supplement[i].Name)
+		d.Supplement[i].Unit = pdfSafe(d.Supplement[i].Unit)
+		d.Supplement[i].Note = pdfSafe(d.Supplement[i].Note)
+	}
+	for i := range d.Growth {
+		d.Growth[i].Note = pdfSafe(d.Growth[i].Note)
+	}
+}
+
 func buildPDF(d *reportData) ([]byte, error) {
+	sanitizePDFReport(d)
 	pdf := fpdf.New("P", "mm", "A4", "")
 	pdf.SetMargins(pdfMarginX, 16, pdfMarginX)
 	pdf.SetAutoPageBreak(true, pdfBottom)
